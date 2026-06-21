@@ -3,6 +3,7 @@
 const { Router } = require('express');
 const authenticate = require('../middleware/authenticate');
 const validate      = require('../middleware/validate');
+const authorize = require("../middleware/authorize");
 const {
   initiatePayment,
   confirmPayment,
@@ -16,6 +17,7 @@ const router = Router();
 // yet, since nothing currently needs to call INTO payment-service from
 // another service.
 router.use(authenticate);
+router.use(authorize('customer'));
 
 /**
  * POST /payments/initiate

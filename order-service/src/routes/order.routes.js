@@ -4,6 +4,7 @@ const { Router } = require('express');
 const authenticate     = require('../middleware/authenticate');
 const protectInternal  = require('../middleware/protectInternal');
 const validate          = require('../middleware/validate');
+const authorize        = require("../middleware/authorize");
 const {
   createOrder,
   listOrders,
@@ -39,6 +40,7 @@ router.patch(
 
 // ── Customer-facing routes — all require a verified JWT ────────────────────────
 router.use(authenticate);
+router.use(authorize('customer'));
 
 /**
  * POST /orders/add
