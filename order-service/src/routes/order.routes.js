@@ -1,18 +1,43 @@
 'use strict';
 
 const { Router } = require('express');
-const authenticate = require('../middleware/authenticate');
-const validate     = require('../middleware/validate');
+const authenticate     = require('../middleware/authenticate');
+const protectInternal  = require('../middleware/protectInternal');
+const validate          = require('../middleware/validate');
 const {
   createOrder,
   listOrders,
   getOrder,
   cancelOrder,
+  getOrderInternal,
+  updateOrderPaymentStatusInternal,
 } = require('../controllers/order.controller');
 
 const router = Router();
 
-// All order routes require a verified JWT
+// ── Internal routes — called by payment-service only ──────────────────────────
+// Registered BEFORE router.use(authenticate) below, so these never go through
+// customer JWT checks. They're guarded by protectInternal (HMAC signature)
+// instead, and are never exposed through the API Gateway's public route table.
+
+/**
+ * GET /orders/internal/:orderId
+ * Called by payment-service to fetch the amount to charge.
+ */
+router.get('/internal/:orderId', protectInternal, getOrderInternal);
+
+/**
+ * PATCH /orders/internal/:orderId/payment-status
+ * Called by payment-service after a payment attempt completes.
+ * Body: { paymentStatus: 'paid' | 'failed' | 'refunded', paymentIntentId? }
+ */
+router.patch(
+  '/internal/:orderId/payment-status',
+  protectInternal,
+  updateOrderPaymentStatusInternal
+);
+
+// ── Customer-facing routes — all require a verified JWT ────────────────────────
 router.use(authenticate);
 
 /**

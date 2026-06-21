@@ -253,4 +253,111 @@ async function cancelOrder(req, res, next) {
   }
 }
 
-module.exports = { createOrder, listOrders, getOrder, cancelOrder };
+// ── GET /orders/internal/:orderId ─────────────────────────────────────────────
+// Called by payment-service to fetch order details before charging.
+// Protected by protectInternal (HMAC signature), NOT by customer authenticate —
+// this route is never exposed through the API Gateway's public route table.
+//
+// Returns only what payment-service needs: the amount to charge, currency,
+// who owns the order, and whether it's still payable. We deliberately don't
+// return the full order document (line items, addresses, etc.) — payment-service
+// has no business need to see what was purchased, only what it costs.
+async function getOrderInternal(req, res, next) {
+  try {
+    const { orderId } = req.params;
+
+    if (!mongoose.isValidObjectId(orderId)) {
+      return res.status(400).json({ success: false, message: 'Invalid order ID' });
+    }
+
+    const order = await Order.findById(orderId).lean();
+
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    return res.status(200).json({
+      success: true,
+      order: {
+        orderId:       order._id,
+        customerId:    order.customerId,
+        totalAmount:   order.totalAmount,
+        currency:      order.currency,
+        status:        order.status,
+        paymentStatus: order.paymentStatus,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+// ── PATCH /orders/internal/:orderId/payment-status ───────────────────────────
+// Called by payment-service after a payment attempt completes (success or
+// failure). Updates paymentStatus and, on success, moves the order from
+// "pending" to "confirmed". This is the ONLY path that should ever change
+// paymentStatus — orders-service itself never marks an order as paid.
+//
+// We intentionally do NOT let this endpoint set arbitrary order status values
+// (no "shipped", no "delivered") — only the payment-related transition.
+// Shipping/fulfillment status changes belong to a future fulfillment flow,
+// not to payment-service.
+async function updateOrderPaymentStatusInternal(req, res, next) {
+  try {
+    const { orderId } = req.params;
+    const { paymentStatus, paymentIntentId } = req.body;
+
+    if (!mongoose.isValidObjectId(orderId)) {
+      return res.status(400).json({ success: false, message: 'Invalid order ID' });
+    }
+
+    const ALLOWED_STATUSES = new Set(['paid', 'failed', 'refunded']);
+    if (!ALLOWED_STATUSES.has(paymentStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: `paymentStatus must be one of: ${[...ALLOWED_STATUSES].join(', ')}`,
+      });
+    }
+
+    const order = await Order.findById(orderId);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    order.paymentStatus = paymentStatus;
+
+    // Only a successful payment moves the order out of "pending".
+    // A failed payment leaves the order in "pending" so the customer can retry
+    // without having to re-create the whole order.
+    if (paymentStatus === 'paid' && order.status === 'pending') {
+      order.status = 'confirmed';
+    }
+
+    if (paymentStatus === 'refunded') {
+      order.status = 'cancelled';
+    }
+
+    await order.save();
+
+    logger.info(
+      { orderId: order._id, paymentStatus, newOrderStatus: order.status },
+      'Order payment status updated by payment-service'
+    );
+
+    return res.status(200).json({
+      success: true,
+      order: { orderId: order._id, status: order.status, paymentStatus: order.paymentStatus },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+module.exports = {
+  createOrder,
+  listOrders,
+  getOrder,
+  cancelOrder,
+  getOrderInternal,
+  updateOrderPaymentStatusInternal,
+};
