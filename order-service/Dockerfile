@@ -28,7 +28,7 @@ RUN chown -R appuser:appgroup /app
 USER appuser
 
 # Document the port — actual binding is done by docker-compose / K8s
-EXPOSE 4003
+EXPOSE 3003
 
 # Use exec form so SIGTERM reaches Node directly (not a shell wrapper)
 CMD ["node", "server.js"]
